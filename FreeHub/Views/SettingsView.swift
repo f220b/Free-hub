@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage(TorrentSettings.enabledKey) private var torrentStreaming = false
+    @AppStorage(TorrentSettings.wifiOnlyKey) private var torrentWiFiOnly = false
     @Query private var sites: [Site]
     @Query private var categories: [SiteCategory]
 
@@ -32,6 +34,16 @@ struct SettingsView: View {
                     LabeledContent("Categories", value: categories.count.formatted())
                     LabeledContent("Bookmarks", value: sites.filter(\.isBookmarked).count.formatted())
                     LabeledContent("Visits", value: sites.reduce(0) { $0 + $1.visitCount }.formatted())
+                }
+
+                Section {
+                    Toggle("Play Torrent Streams", systemImage: "point.3.connected.trianglepath.dotted", isOn: $torrentStreaming)
+                    Toggle("Wi-Fi Only", systemImage: "wifi", isOn: $torrentWiFiOnly)
+                        .disabled(!torrentStreaming)
+                } header: {
+                    Text("Torrent Streaming")
+                } footer: {
+                    Text("Downloads the video from other people while you watch, and uploads pieces to them. Your IP address is visible to everyone sharing the same file. It uses mobile data unless Wi-Fi Only is on. The download is deleted when you close the player.")
                 }
 
                 Section {
@@ -84,6 +96,13 @@ struct SettingsView: View {
                 Text($0.text)
             }
         }
+        // An open sheet ignores the root's change until it closes, and never resets on nil, so "System" is
+        // passed as the system's actual scheme (the screen's style isn't affected by the app's override).
+        .preferredColorScheme(appearance.colorScheme ?? systemScheme)
+    }
+
+    private var systemScheme: ColorScheme {
+        UIApplication.shared.screen?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 
     private func export() {

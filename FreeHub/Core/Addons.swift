@@ -104,10 +104,14 @@ nonisolated struct MetaItem: Decodable, Hashable, Identifiable, Sendable {
     var background: String?
     var description: String?
     var releaseInfo: String?
+    var imdbRating: String?
+    var director: [String]?
+    var country: String?
+    var status: String?
     var videos: [Video]
 
     enum CodingKeys: String, CodingKey {
-        case id, type, name, poster, background, description, releaseInfo, year, videos
+        case id, type, name, poster, background, description, releaseInfo, year, imdbRating, director, country, status, videos
     }
 
     init(id: String, type: String, name: String, poster: String? = nil) {
@@ -127,6 +131,10 @@ nonisolated struct MetaItem: Decodable, Hashable, Identifiable, Sendable {
         background = try? c.decodeIfPresent(String.self, forKey: .background)
         description = try? c.decodeIfPresent(String.self, forKey: .description)
         releaseInfo = c.lossyString(.releaseInfo) ?? c.lossyString(.year)
+        imdbRating = c.lossyString(.imdbRating)
+        director = try? c.decodeIfPresent([String].self, forKey: .director)
+        country = c.lossyString(.country)
+        status = c.lossyString(.status)
         videos = (try? c.decodeIfPresent([Video].self, forKey: .videos)) ?? []
     }
 
@@ -165,8 +173,16 @@ nonisolated struct StreamItem: Hashable, Identifiable, Sendable {
     var url: String?
     var ytId: String?
     var infoHash: String?
+    var fileIdx: Int?
+    var sources: [String] = []
+    var filename: String?
     var externalUrl: String?
     var headers: [String: String] = [:]
+
+    /// Torrent identity for streams that carry only an `infoHash`.
+    var torrent: TorrentRef? {
+        infoHash.flatMap { TorrentRef(infoHash: $0, fileIdx: fileIdx, filename: filename, sources: sources) }
+    }
 
     /// Direct HTTP(S) streams play in the app; everything else is handed off.
     var playableURL: URL? {
@@ -186,6 +202,7 @@ private nonisolated struct RawStream: Decodable {
     struct Hints: Decodable {
         struct Proxy: Decodable { var request: [String: String]? }
         var proxyHeaders: Proxy?
+        var filename: String?
     }
     var name: String?
     var title: String? // legacy name for `description`
@@ -193,6 +210,8 @@ private nonisolated struct RawStream: Decodable {
     var url: String?
     var ytId: String?
     var infoHash: String?
+    var fileIdx: Int?
+    var sources: [String]?
     var externalUrl: String?
     var behaviorHints: Hints?
 }
@@ -313,7 +332,8 @@ nonisolated struct AddonClient: Sendable {
                     return (i, raw.map {
                         StreamItem(addonName: addon.manifest.name, name: $0.name,
                                    description: $0.description ?? $0.title, url: $0.url, ytId: $0.ytId,
-                                   infoHash: $0.infoHash, externalUrl: $0.externalUrl,
+                                   infoHash: $0.infoHash, fileIdx: $0.fileIdx, sources: $0.sources ?? [],
+                                   filename: $0.behaviorHints?.filename, externalUrl: $0.externalUrl,
                                    headers: $0.behaviorHints?.proxyHeaders?.request ?? [:])
                     })
                 }

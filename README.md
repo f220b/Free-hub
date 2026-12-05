@@ -5,8 +5,8 @@ A personal iPhone app (designed for iPhone 17 Pro, iOS 26) with two halves:
 - **Sites:** your own bookmark library of websites, with categories, search and favorites.
 - **Watch:** a Stremio-style player. Install add-ons, browse catalogs, and play streams inside the app.
 
-It's a native SwiftUI rewrite of the FreeHub Flutter app in the parent folder, which served as the spec.
-Nothing is shared at runtime except the JSON backup format. A fresh install starts empty, with no sites
+It's a native SwiftUI rewrite of an earlier FreeHub Flutter app (not in this repo), which served as the spec.
+The only thing carried over is the JSON backup format, so old backups still import. A fresh install starts empty, with no sites
 and no add-ons.
 
 **Personal use only.** It's installed from Xcode and will not be submitted to the App Store.

@@ -14,6 +14,7 @@ struct FreeHubApp: App {
         } catch {
             fatalError("Could not open the FreeHub database: \(error)")
         }
+        TorrentEngine.clearCache()   // leftovers from a crash or a killed app; the player deletes its own on close
         // Movie playback: plays with the silent switch on, and enables Picture in Picture.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
     }
@@ -22,6 +23,7 @@ struct FreeHubApp: App {
         WindowGroup {
             RootView()
                 .environment(addons)
+                .task { await addons.installDefaults() }
                 .preferredColorScheme(appearance.colorScheme)
         }
         .modelContainer(container)

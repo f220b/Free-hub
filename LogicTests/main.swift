@@ -26,6 +26,8 @@ func manifest(_ s: String) -> Manifest { try! JSONDecoder().decode(Manifest.self
     check(n(" stremio://a.com/x/manifest.json ") == "https://a.com/x/manifest.json", "stremio scheme")
     check(n("a.com") == "https://a.com/manifest.json", "bare host")
     check(n("http://a.com/cfg=1/") == "http://a.com/cfg=1/manifest.json", "base url w/ config")
+    check(n("https://a.com/%7B%22l%22%3A%22en%22%7D/manifest.json") == "https://a.com/%7B%22l%22%3A%22en%22%7D/manifest.json",
+          "percent-encoded JSON config kept")
     check(Addon(transportURL: "https://a.com/cfg/manifest.json", manifest: manifest(metaManifest)).baseURL
           == "https://a.com/cfg", "baseURL")
 
@@ -56,7 +58,11 @@ func manifest(_ s: String) -> Manifest { try! JSONDecoder().decode(Manifest.self
           {"name":"HD","title":"legacy title","url":"https://cdn/x.mp4",
            "behaviorHints":{"proxyHeaders":{"request":{"Referer":"https://r"}}}},
           {"name":"Trailer","ytId":"abc"},
-          {"name":"Torrent","infoHash":"deadbeef"}]}
+          {"name":"Torrent","infoHash":"deadbeef"},
+          {"name":"Torrentio","title":"Movie.2020.1080p.mkv","infoHash":"08ADA5A7A6183AAE1E09D831DF6748D566095A10",
+           "fileIdx":2,"sources":["tracker:udp://t.example:1337/announce","dht:08ada5a7a6183aae1e09d831df6748d566095a10"],
+           "behaviorHints":{"filename":"Movie 2020.mkv","bingeGroup":"x"}},
+          {"name":"Torrentio","infoHash":"08ada5a7a6183aae1e09d831df6748d566095a10"}]}
         """.utf8)
     }
     let broken = Addon(transportURL: "https://broken/manifest.json", manifest: streams.manifest)
@@ -64,12 +70,52 @@ func manifest(_ s: String) -> Manifest { try! JSONDecoder().decode(Manifest.self
     let urls = await requested.urls.sorted()
     check(urls == ["https://broken/stream/series/tt1%3A1%3A2.json", "https://s/stream/series/tt1%3A1%3A2.json"],
           "requested \(urls)")
-    check(result.count == 3, "stream count \(result.count)")
+    check(result.count == 5, "stream count \(result.count)")
     check(result.first?.playableURL?.absoluteString == "https://cdn/x.mp4", "playable url")
     check(result.first?.description == "legacy title", "legacy title -> description")
     check(result.first?.headers == ["Referer": "https://r"], "proxy headers")
     check(result[1].playableURL == nil && result[1].externalLink?.absoluteString == "https://www.youtube.com/watch?v=abc", "ytId")
     check(result[2].playableURL == nil && result[2].externalLink == nil, "torrent not playable")
+    check(result[2].torrent == nil, "short hash rejected")
+    let tio = result[3].torrent
+    check(tio?.infoHash == "08ada5a7a6183aae1e09d831df6748d566095a10", "hash lowercased")
+    check(tio?.fileIdx == 2 && tio?.filename == "Movie 2020.mkv", "fileIdx + filename decoded")
+    check(tio?.trackers == ["udp://t.example:1337/announce"], "trackers from sources, dht skipped")
+    check(result[4].torrent?.fileIdx == nil && result[4].torrent?.trackers == TorrentRef.fallbackTrackers,
+          "no fileIdx, fallback trackers")
+
+    // Magnet
+    check(tio?.magnet == "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Movie%202020.mkv"
+          + "&tr=udp%3A%2F%2Ft.example%3A1337%2Fannounce", "magnet \(tio?.magnet ?? "nil")")
+    check(TorrentRef(infoHash: "zz" + String(repeating: "0", count: 38)) == nil, "non-hex rejected")
+
+    // File selection
+    let files: [(index: Int, path: String, size: Int64)] = [
+        (0, "Movie/sample.mkv", 50), (1, "Movie/Movie 2020.mkv", 900), (2, "Movie/extras.MP4", 1000),
+        (3, "Movie/info.nfo", 5000)]
+    let ref = TorrentRef(infoHash: String(repeating: "a", count: 40))!
+    check(TorrentRef(infoHash: ref.infoHash, fileIdx: 0)?.selectFile(files) == 0, "by fileIdx")
+    check(TorrentRef(infoHash: ref.infoHash, fileIdx: 9, filename: "movie 2020.MKV")?.selectFile(files) == 1,
+          "bad fileIdx falls back to filename")
+    check(ref.selectFile(files) == 2, "largest video, nfo ignored")
+    check(ref.selectFile([(0, "a.txt", 1)]) == nil, "no video")
+
+    // Piece math (16-byte pieces, file starts at byte 40 of the torrent)
+    let pc = { ByteRange.pieces($0, fileOffset: 40, pieceLength: 16) }
+    check(pc(0...7) == 2...2, "inside one piece")
+    check(pc(0...8) == 2...3, "spans two pieces")
+    check(pc(100...109) == 8...9, "last partial piece")
+
+    // Range parsing (size 1000)
+    let r = { ByteRange.parse($0, size: 1000) }
+    check(r(nil) == 0...999, "no header = whole")
+    check(r("bytes=0-") == 0...999 && r("bytes=10-19") == 10...19, "open + closed")
+    check(r("bytes=990-5000") == 990...999, "end clamped")
+    check(r("bytes=-100") == 900...999 && r("bytes=-5000") == 0...999, "suffix")
+    check(r("bytes=1000-") == nil && r("bytes=5-4") == nil && r("bytes=-0") == nil, "unsatisfiable")
+    check(r("bytes=0-1,5-6") == nil && r("items=0-1") == nil && r("bytes=a-b") == nil && r("bytes=1") == nil,
+          "malformed")
+    check(ByteRange.parse("bytes=0-", size: 0) == nil, "empty file")
 
     // meta(): lossy releaseInfo, episode sort with specials last
     client.fetch = { _ in Data("""
@@ -82,6 +128,15 @@ func manifest(_ s: String) -> Manifest { try! JSONDecoder().decode(Manifest.self
     let m = await client.meta([streams, meta], type: "series", id: "tt1")
     check(m?.releaseInfo == "2020", "year -> releaseInfo")
     check(m?.sortedVideos.map(\.id) == ["tt1:1:1", "tt1:1:2", "tt1:2:1", "tt1:0:1"], "episode order")
+    check(m?.imdbRating == nil, "no imdbRating -> nil")
+    let rated = try? JSONDecoder().decode(MetaItem.self, from: Data(#"{"id":"tt2","type":"movie","name":"Film","imdbRating":"8.5"}"#.utf8))
+    check(rated?.imdbRating == "8.5", "imdbRating decoded")
+    let decodeMeta = { (s: String) in try? JSONDecoder().decode(MetaItem.self, from: Data(s.utf8)) }
+    let film = decodeMeta(#"{"id":"tt3","type":"movie","name":"F","director":["A","B"],"country":"US"}"#)
+    let show = decodeMeta(#"{"id":"tt4","type":"series","name":"S","director":null,"status":"Ended","country":"UK"}"#)
+    check(film?.director == ["A", "B"] && film?.country == "US" && film?.status == nil, "movie director/country")
+    check(show?.status == "Ended" && show?.country == "UK" && show?.director == nil, "series status/country")
+    check(rated != nil && rated?.director == nil && rated?.country == nil && rated?.status == nil, "missing info fields")
 
     // fetchAddon rejects non-manifests
     client.fetch = { _ in Data(#"{"foo":1}"#.utf8) }

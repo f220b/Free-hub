@@ -7,6 +7,9 @@ struct StreamsView: View {
     @Environment(\.openURL) private var openURL
     @State private var streams: [StreamItem]?
     @State private var playing: StreamItem?
+    @State private var playingTorrent: TorrentRef?
+    @AppStorage(TorrentSettings.enabledKey) private var torrentStreaming = false
+    @AppStorage(TorrentSettings.wifiOnlyKey) private var torrentWiFiOnly = false
     @State private var playbackError: String?
     @State private var failedURL: URL?
 
@@ -26,10 +29,15 @@ struct StreamsView: View {
         List {
             ForEach(groups, id: \.0) { group in
                 Section(group.0) {
-                    ForEach(group.1) { stream in StreamRow(stream: stream, action: open) }
+                    ForEach(group.1) { stream in
+                        StreamRow(stream: stream, torrentStreaming: torrentStreaming, action: open)
+                    }
                 }
             }
         }
+        // The list fades in (0.2 s ease-out) when streams arrive. Only its opacity animates: List's own row
+        // insert animations stay off, so rows don't slide in.
+        .animation(.easeOut(duration: 0.2)) { $0.opacity(streams == nil ? 0 : 1) }
         .overlay {
             if streams == nil {
                 ProgressView("Asking your add-ons…")
@@ -51,6 +59,13 @@ struct StreamsView: View {
             }
             .ignoresSafeArea()
         }
+        .fullScreenCover(item: $playingTorrent) { ref in
+            TorrentPlayerView(ref: ref) { error in
+                failedURL = nil
+                playingTorrent = nil
+                playbackError = error
+            }
+        }
         .alert("Can't Play This Stream", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
             if let url = failedURL {
                 Button("Open in Browser") { openURL(url) }
@@ -70,23 +85,34 @@ struct StreamsView: View {
             playing = stream
         } else if let link = stream.externalLink {
             openURL(link)
+        } else if torrentStreaming, let ref = stream.torrent {
+            Task {
+                if torrentWiFiOnly, await TorrentSettings.isOnCellular() {
+                    failedURL = nil
+                    playbackError = "Wi-Fi Only is on in Settings › Torrent Streaming, and you're on mobile data."
+                } else {
+                    playingTorrent = ref
+                }
+            }
         }
     }
 }
 
 private struct StreamRow: View {
     let stream: StreamItem
+    let torrentStreaming: Bool
     let action: (StreamItem) -> Void
 
-    private var isTorrentOnly: Bool { stream.playableURL == nil && stream.externalLink == nil }
+    private var isTorrent: Bool { stream.playableURL == nil && stream.externalLink == nil && stream.torrent != nil }
+    private var opensOutside: Bool { stream.playableURL == nil && stream.externalLink != nil }
+    private var canPlay: Bool { stream.playableURL != nil || stream.externalLink != nil || (isTorrent && torrentStreaming) }
 
     var body: some View {
         Button { action(stream) } label: {
             HStack(alignment: .top, spacing: 14) {
-                Image(systemName: stream.playableURL != nil ? "play.circle.fill"
-                                  : isTorrentOnly ? "nosign" : "arrow.up.forward.app.fill")
+                Image(systemName: !canPlay ? "nosign" : opensOutside ? "arrow.up.forward.app.fill" : "play.circle.fill")
                     .font(.title2)
-                    .foregroundStyle(stream.playableURL != nil ? Color.accentColor : .secondary)
+                    .foregroundStyle(canPlay && !opensOutside ? Color.accentColor : .secondary)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(stream.name ?? stream.addonName)
@@ -98,11 +124,21 @@ private struct StreamRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(5)
                     }
-                    if isTorrentOnly {
-                        Text("Torrent streams can't be played in FreeHub.")
+                    if isTorrent && !torrentStreaming {
+                        Text("Torrent stream. Turn on Torrent Streaming in Settings to play it.")
                             .font(.caption)
                             .foregroundStyle(.orange)
-                    } else if stream.playableURL == nil {
+                    } else if isTorrent {
+                        Text(stream.filename.map { "Torrent · \($0)" } ?? "Torrent")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else if !canPlay {
+                        Text("This stream can't be played in FreeHub.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if opensOutside {
                         Text("Opens outside FreeHub")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -111,7 +147,7 @@ private struct StreamRow: View {
             }
             .padding(.vertical, 4)
         }
-        .disabled(isTorrentOnly)
+        .disabled(!canPlay)
     }
 }
 

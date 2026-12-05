@@ -1,6 +1,6 @@
 # Torrent streaming in FreeHub — implementation plan
 
-Status: **plan only, nothing implemented yet.** Written 2026-11-19.
+Status: **Phases 0–5 done 2026-11-19/20** (see `decisions.md` D23–D33); Phase 6 (your iPhone test) and 7 (tuning, README) remain. Written 2026-11-19.
 Scope: the SwiftUI app in `FreeHub-iOS/`. Personal use, installed from Xcode, never submitted to the App Store.
 
 Items marked **[verify]** are things I believe but have not checked yet. Phase 0 exists to check them before any real work starts.

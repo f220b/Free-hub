@@ -40,6 +40,23 @@ final class AddonStore {
         save()
     }
 
+    /// Installed once per device, first in the list (the ratings add-on's row then leads each stream list).
+    /// Removing one is respected; a failed install (offline) retries next launch.
+    static let defaultAddonURLs = ["https://imdbratings.kgenovz.com/manifest.json"]
+    private static let defaultsDoneKey = "installedDefaultAddons"
+
+    func installDefaults() async {
+        var done = Set(defaults.stringArray(forKey: Self.defaultsDoneKey) ?? [])
+        for url in Self.defaultAddonURLs where !done.contains(url) {
+            guard let addon = try? await install(url) else { continue }
+            if let i = addons.firstIndex(where: { $0.manifest.id == addon.manifest.id }), i > 0 {
+                move(fromOffsets: [i], toOffset: 0)
+            }
+            done.insert(url)
+            defaults.set(Array(done), forKey: Self.defaultsDoneKey)
+        }
+    }
+
     var hasCinemeta: Bool {
         addons.contains { $0.transportURL == AddonClient.cinemetaManifestURL }
     }

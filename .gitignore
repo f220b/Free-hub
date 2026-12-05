@@ -3,3 +3,9 @@ xcuserdata/
 DerivedData/
 build/
 .DS_Store
+
+# TorrentKit build intermediates (the xcframework itself is committed)
+TorrentKit/.build/
+
+# Phase 0 spike app and its build output (throwaway, several GB)
+scratch-spike/
